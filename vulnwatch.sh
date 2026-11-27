@@ -23,7 +23,8 @@
 #   VW_NOTIFY_USER_FILE         optional file containing "user:password" for HTTP basic auth
 #   VW_NOTIFY_JSON_FIELD        empty = plain text POST (ntfy), otherwise POST
 #                               {"<field>": message} (Slack/Mattermost: text, Discord: content)
-set -euo pipefail
+# -f: lists of images/sockets are word-split, they must not be glob-expanded.
+set -efuo pipefail
 
 : "${STATE_DIRECTORY:=${XDG_STATE_HOME:-$HOME/.local/state}/vulnwatch}" "${VW_SEVERITIES:=[\"Critical\"]}" "${VW_IGNORE:=[]}"
 name=${VW_NAME:-$(hostname)}
@@ -112,6 +113,24 @@ scan() {
 # re-report every finding that is still open.
 image_name() { sed -E 's/@.*$//; s/:[^/:]+$//' <<<"$1"; }
 
+# Image names come from a container socket, which for rootless podman belongs
+# to an unprivileged user, and they end up as a grype argument: accept only
+# [host[:port]/]path[:tag][@sha256:digest], so no options (-c, --file=) and no
+# other grype sources (dir:/, sbom:/).
+valid_image() {
+  [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(:[0-9]+)?(/[A-Za-z0-9._-]+)*(:[A-Za-z0-9_][A-Za-z0-9._-]*)?(@sha256:[a-f0-9]{64})?$ ]]
+}
+
+# scan_image <label prefix> <image> <grype source: docker|containerd|registry>
+scan_image() {
+  if valid_image "$2"; then
+    scan "$1$(image_name "$2")" --from "$3" -- "$2"
+  else
+    printf 'not an image reference, skipped: %q\n' "$2" >&2
+    failed+=("$1invalid image reference")
+  fi
+}
+
 # The URL is a secret: pass it as a curl config file, not as an argument that
 # every local user can read from /proc/<pid>/cmdline.
 # VW_NOTIFY_USER_FILE ("user:password") goes the same way, so a password may
@@ -136,8 +155,11 @@ notify() {
     jq -n --arg f "$VW_NOTIFY_JSON_FIELD" --arg m "$title"$'\n'"$body" '{($f): $m}' |
       curl -fsS --max-time 30 -H 'Content-Type: application/json' -d @- -K <(curlcfg) >/dev/null
   else
-    curl -fsS --max-time 30 -H "Title: $title" -H 'Priority: urgent' -H 'Tags: rotating_light' \
-      --data-binary "$body" -K <(curlcfg) >/dev/null
+    # Body on stdin: as an argument a leading @ would make curl send a file,
+    # and the list of open findings would be readable in /proc/<pid>/cmdline.
+    printf '%s' "$body" |
+      curl -fsS --max-time 30 -H "Title: $title" -H 'Priority: urgent' -H 'Tags: rotating_light' \
+        --data-binary @- -K <(curlcfg) >/dev/null
   fi
 }
 
@@ -152,7 +174,7 @@ scan_host() {
   for sock in ${VW_DOCKER_SOCKETS:-}; do
     if imgs=$(curl -fsS --unix-socket "$sock" http://d/containers/json | jq -r '.[].Image' | sort -u); then
       for img in $imgs; do
-        DOCKER_HOST="unix://$sock" scan "$(image_name "$img")" --from docker "$img"
+        DOCKER_HOST="unix://$sock" scan_image "" "$img" docker
       done
     else
       failed+=("$sock")
@@ -162,7 +184,7 @@ scan_host() {
   for sock in ${VW_CONTAINERD_SOCKETS:-}; do
     if imgs=$(crictl -r "unix://$sock" ps -o json | jq -r '.containers[].imageRef' | sort -u); then
       for img in $imgs; do
-        CONTAINERD_ADDRESS=$sock CONTAINERD_NAMESPACE=k8s.io scan "$(image_name "$img")" --from containerd "$img"
+        CONTAINERD_ADDRESS=$sock CONTAINERD_NAMESPACE=k8s.io scan_image "" "$img" containerd
       done
     else
       failed+=("$sock")
@@ -199,7 +221,7 @@ scan_flakes() {
       if imgs=$(nix_ eval --raw "$ref#nixosConfigurations.$cfg.config.virtualisation.oci-containers.containers" \
         --apply 'c: toString (map (x: x.image) (builtins.attrValues c))'); then
         for img in $imgs; do
-          scan "$cfg $(image_name "$img")" --from registry "$img"
+          scan_image "$cfg " "$img" registry
         done
       else
         failed+=("$ref#$cfg images")
@@ -267,6 +289,15 @@ EOF
 
   [ "$(image_name localhost:5000/foo/bar:1.2)" = localhost:5000/foo/bar ] || exit 1
   [ "$(image_name docker.io/library/nginx@sha256:abc)" = docker.io/library/nginx ] || exit 1
+
+  local img
+  for img in nginx nginx:1.27 localhost:5000/foo/bar:1.2 sha256:0123abcd \
+    "ghcr.io/a/b:v1@sha256:$(printf '%064d' 0)"; do
+    valid_image "$img" || { echo "valid_image rejects: $img" >&2; exit 1; }
+  done
+  for img in --file=/x -c/x @/etc/shadow dir:/root sbom:/x/y.json '*' ''; do
+    ! valid_image "$img" || { echo "valid_image accepts: $img" >&2; exit 1; }
+  done
   echo ok
 }
 
