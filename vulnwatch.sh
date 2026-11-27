@@ -4,7 +4,7 @@
 #
 #   vulnwatch                       scan this host (used by module.nix)
 #   vulnwatch scan-flake <ref>...   scan every nixosConfiguration of the flakes:
-#                                   system closure (built, SBOM via sbomnix) and
+#                                   system closure (built, same SBOM as the host scan) and
 #                                   the images of virtualisation.oci-containers
 #   vulnwatch --selftest
 #
@@ -40,8 +40,9 @@ failed=()
 # heuristic (false positives and misses, e.g. the kernel). The CPE vendor is a
 # wildcard: guessing vendor = name misses everything where they differ
 # (gnu:gnutls, gnome:glib), at the price of matching same-named products of
-# other vendors. sbomnix looks the vendor up but needs the .drv files, which a
-# host deployed via deploy-rs/nixos-rebuild --target-host does not have.
+# other vendors. Not sbomnix: it reads pname/version from the derivation
+# environment and gets neither for __structuredAttrs derivations, which made it
+# find fewer vulnerabilities than this (6 vs 28 criticals on a 26.11 desktop).
 sbom() {
   jq -Rn '
     [ inputs
@@ -199,8 +200,8 @@ scan_host() {
 
 nix_() { nix --extra-experimental-features 'nix-command flakes' "$@"; }
 
-# Unlike the host scan this has the .drv files, so sbomnix can write a proper
-# SBOM (real pname/version instead of guesses from the store path name).
+# Same SBOM as the host scan; unlike a deployed host this always has the .drv
+# files, so drop_patched always works.
 scan_flakes() {
   local ref cfg cfgs top img imgs
   for ref in "$@"; do
@@ -209,7 +210,7 @@ scan_flakes() {
       continue
     fi
     for cfg in $cfgs; do
-      # The name ends up in a file path and in an attribute path.
+      # The name ends up in an attribute path.
       if [[ ! $cfg =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]; then
         failed+=("$ref: unsupported configuration name")
         continue
@@ -217,8 +218,8 @@ scan_flakes() {
       echo "building $ref#$cfg" >&2
       if top=$(nix_ build --no-link --print-out-paths "$ref#nixosConfigurations.$cfg.config.system.build.toplevel") &&
         nix-store -qR "$top" >"$work/closure" &&
-        (cd "$work" && sbomnix "$top" --cdx "$work/$cfg.cdx.json" --csv "$work/sbom.csv" --spdx "$work/sbom.spdx.json" >&2); then
-        CLOSURE=$work/closure scan "$cfg" "sbom:$work/$cfg.cdx.json"
+        sbom <"$work/closure" >"$work/system.cdx.json"; then
+        CLOSURE=$work/closure scan "$cfg" "sbom:$work/system.cdx.json"
       else
         failed+=("$ref#$cfg")
       fi

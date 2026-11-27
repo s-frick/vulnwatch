@@ -41,11 +41,10 @@ nix run github:<owner>/vulnwatch -- scan-flake <flake-ref>...
 ```
 
 For every `nixosConfiguration` of the given flakes this builds the system
-closure, writes an SBOM with [sbomnix](https://github.com/tiiuae/sbomnix) and
-scans it, then scans the images of `virtualisation.oci-containers` straight
-from their registry. No access to the hosts is needed, and because the
-derivations are available the SBOM has real package names and versions
-instead of the guesses the host scan has to make.
+closure and scans it the same way the host scan does, then scans the images
+of `virtualisation.oci-containers` straight from their registry. No access to
+the hosts is needed, and because the derivations are always available,
+findings that nixpkgs patched are reliably dropped (see Limits).
 
 It is configured with the same environment variables as the service:
 
@@ -109,9 +108,8 @@ lives in RAM.
 ## Limits
 
 - **System closure matching is heuristic.** No vulnerability database tracks
-  nixpkgs, so packages are matched against NVD CPEs by name and version. On a
-  host these are taken from the store path name, `scan-flake` gets them from
-  the derivations. Expect false positives
+  nixpkgs, so packages are matched against NVD CPEs by name and version, both
+  taken from the store path name, with any vendor. Expect false positives
   (put them in `ignore`) and misses, e.g. the kernel and renamed packages.
   A finding is dropped when the package's derivation names the CVE in a patch
   (`CVE-2026-1234.patch`), which is how nixpkgs backports fixes. That needs the

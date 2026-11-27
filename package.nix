@@ -1,7 +1,6 @@
 {
   writeShellApplication,
   grype,
-  sbomnix,
   cri-tools,
   jq,
   curl,
@@ -17,7 +16,6 @@ writeShellApplication {
   name = "vulnwatch";
   runtimeInputs = [
     grype
-    sbomnix
     cri-tools
     jq
     curl
