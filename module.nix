@@ -128,13 +128,13 @@ in
       serviceConfig = {
         Type = "oneshot";
         ExecStart = lib.getExe cfg.package;
-        # Root: needs the container sockets and reads other users' images.
+        # Root: needs the container sockets. No ProtectHome: rootless podman
+        # sockets live in /run/user, which it would hide.
         StateDirectory = "vulnwatch";
         CacheDirectory = "vulnwatch";
         Nice = 19;
         IOSchedulingClass = "idle";
         ProtectSystem = "strict";
-        ProtectHome = true;
         PrivateDevices = true;
         NoNewPrivileges = true;
       };
