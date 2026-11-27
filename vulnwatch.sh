@@ -20,6 +20,7 @@
 #   VW_DOCKER_SOCKETS           space separated Docker-API sockets (docker or podman)
 #   VW_CONTAINERD_SOCKETS       space separated containerd sockets (k3s)
 #   VW_NOTIFY_URL_FILE          file containing the ntfy/webhook URL
+#   VW_NOTIFY_USER_FILE         optional file containing "user:password" for HTTP basic auth
 #   VW_NOTIFY_JSON_FIELD        empty = plain text POST (ntfy), otherwise POST
 #                               {"<field>": message} (Slack/Mattermost: text, Discord: content)
 set -euo pipefail
@@ -86,23 +87,30 @@ image_name() { sed -E 's/@.*$//; s/:[^/:]+$//' <<<"$1"; }
 
 # The URL is a secret: pass it as a curl config file, not as an argument that
 # every local user can read from /proc/<pid>/cmdline.
-urlcfg() { printf 'url = "%s"\n' "$1"; }
+# VW_NOTIFY_USER_FILE ("user:password") goes the same way, so a password may
+# contain any character without having to be URL-encoded into the URL.
+curlcfg() {
+  printf 'url = "%s"\n' "$(<"$VW_NOTIFY_URL_FILE")"
+  if [ -n "${VW_NOTIFY_USER_FILE:-}" ]; then
+    # curl config strings: backslash and double quote must be escaped.
+    printf 'user = "%s"\n' "$(sed 's/[\\"]/\\&/g' "$VW_NOTIFY_USER_FILE")"
+  fi
+}
 
 notify() {
-  local title=$1 body=$2 url
+  local title=$1 body=$2
   if [ -z "${VW_NOTIFY_URL_FILE:-}" ]; then
     printf '%s\n%s\n' "$title" "$body"
     return
   fi
-  url=$(<"$VW_NOTIFY_URL_FILE")
   # ntfy limits messages to 4096 bytes; the full list is in the journal.
   body=$(head -c 3500 <<<"$body")
   if [ -n "${VW_NOTIFY_JSON_FIELD:-}" ]; then
     jq -n --arg f "$VW_NOTIFY_JSON_FIELD" --arg m "$title"$'\n'"$body" '{($f): $m}' |
-      curl -fsS --max-time 30 -H 'Content-Type: application/json' -d @- -K <(urlcfg "$url") >/dev/null
+      curl -fsS --max-time 30 -H 'Content-Type: application/json' -d @- -K <(curlcfg) >/dev/null
   else
     curl -fsS --max-time 30 -H "Title: $title" -H 'Priority: urgent' -H 'Tags: rotating_light' \
-      --data-binary "$body" -K <(urlcfg "$url") >/dev/null
+      --data-binary "$body" -K <(curlcfg) >/dev/null
   fi
 }
 

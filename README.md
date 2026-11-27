@@ -53,7 +53,7 @@ It is configured with the same environment variables as the service:
 |---|---|
 | `STATE_DIRECTORY` | already reported findings, default `$XDG_STATE_HOME/vulnwatch`. Must survive between runs; use one directory per set of flakes |
 | `VW_NAME` | name in the notification title, default: hostname |
-| `VW_NOTIFY_URL_FILE`, `VW_NOTIFY_JSON_FIELD` | as `notify.*` below; without a URL findings are printed |
+| `VW_NOTIFY_URL_FILE`, `VW_NOTIFY_USER_FILE`, `VW_NOTIFY_JSON_FIELD` | as `notify.*` below; without a URL findings are printed |
 | `VW_SEVERITIES`, `VW_IGNORE` | JSON arrays, e.g. `'["Critical","High"]'` |
 
 Run it on a schedule from CI, in the repository that holds the flake or in
@@ -95,6 +95,7 @@ scan in place the host can run with `system = false`.
 | `severities` | `[ "Critical" ]` | grype severities to report; known exploited (CISA KEV) findings are always reported |
 | `ignore` | `[ ]` | vulnerability ids that are never reported |
 | `notify.urlFile` | `null` | file with the URL to POST to; `null` = journal only |
+| `notify.userFile` | `null` | file with `user:password` for HTTP basic auth (ntfy with access control); no URL-encoding needed |
 | `notify.jsonField` | `null` | `null` = plain text with ntfy headers; `"text"` (Slack, Mattermost, Matrix hookshot) or `"content"` (Discord) = JSON body |
 | `system` | `true` | scan `/run/current-system` |
 | `dockerSockets` | rootful docker/podman socket if enabled | Docker-API sockets; add rootless podman sockets here, e.g. `/run/user/1000/podman/podman.sock` |

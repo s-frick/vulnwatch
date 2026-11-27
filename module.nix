@@ -66,6 +66,17 @@ in
         '';
       };
 
+      userFile = lib.mkOption {
+        type = lib.types.nullOr lib.types.path;
+        default = null;
+        example = "/run/secrets/vulnwatch-user";
+        description = ''
+          File containing `user:password` for HTTP basic auth, e.g. for an
+          ntfy server with access control. Unlike credentials embedded in the
+          URL the password needs no URL-encoding.
+        '';
+      };
+
       jsonField = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;
@@ -119,6 +130,7 @@ in
         VW_DOCKER_SOCKETS = toString cfg.dockerSockets;
         VW_CONTAINERD_SOCKETS = toString cfg.containerdSockets;
         VW_NOTIFY_URL_FILE = lib.mkIf (cfg.notify.urlFile != null) (toString cfg.notify.urlFile);
+        VW_NOTIFY_USER_FILE = lib.mkIf (cfg.notify.userFile != null) (toString cfg.notify.userFile);
         VW_NOTIFY_JSON_FIELD = lib.mkIf (cfg.notify.jsonField != null) cfg.notify.jsonField;
         GRYPE_DB_CACHE_DIR = "/var/cache/vulnwatch";
         GRYPE_CHECK_FOR_APP_UPDATE = "false";
