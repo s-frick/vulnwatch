@@ -35,9 +35,11 @@ current=$work/current.tsv
 failed=()
 
 # Store paths on stdin -> minimal CycloneDX SBOM on stdout.
-# ponytail: name/version are guessed from the store path name and the CPE is
-# name:name:version, so matching is heuristic (false positives and misses, e.g.
-# the kernel). sbomnix does this properly but needs the .drv files, which a
+# ponytail: name/version are guessed from the store path name, so matching is
+# heuristic (false positives and misses, e.g. the kernel). The CPE vendor is a
+# wildcard: guessing vendor = name misses everything where they differ
+# (gnu:gnutls, gnome:glib), at the price of matching same-named products of
+# other vendors. sbomnix looks the vendor up but needs the .drv files, which a
 # host deployed via deploy-rs/nixos-rebuild --target-host does not have.
 sbom() {
   jq -Rn '
@@ -51,7 +53,7 @@ sbom() {
         components: map({
           type: "library", name, version,
           purl: "pkg:nix/\(.name)@\(.version)",
-          cpe: "cpe:2.3:a:\(.name):\(.name):\(.version):*:*:*:*:*:*:*"
+          cpe: "cpe:2.3:a:*:\(.name):\(.version):*:*:*:*:*:*:*"
         }) }'
 }
 
