@@ -112,8 +112,12 @@ lives in RAM.
   nixpkgs, so packages are matched against NVD CPEs by name and version. On a
   host these are taken from the store path name, `scan-flake` gets them from
   the derivations. Expect false positives
-  (put them in `ignore`) and misses: the kernel, renamed packages, and CVEs
-  that nixpkgs fixed with a backported patch still show up as open. Container
+  (put them in `ignore`) and misses, e.g. the kernel and renamed packages.
+  A finding is dropped when the package's derivation names the CVE in a patch
+  (`CVE-2026-1234.patch`), which is how nixpkgs backports fixes. That needs the
+  `.drv` files: always there for `scan-flake`, on a host only if it evaluated
+  its own system (`nixos-rebuild` on the host, `system.autoUpgrade`), not if it
+  just received the closure (deploy-rs, `--target-host`). Container
   images are matched against distro and language advisories and are much more
   precise.
 - **"Immediately" means: once the grype database knows it.** The database is

@@ -69,13 +69,38 @@ findings() {
     | @tsv'
 }
 
+# Findings on stdin -> findings whose id is not named in the derivation of the
+# package. nixpkgs names backported fixes after the CVE (CVE-2026-1234.patch)
+# and keeps the version, so a version match alone reports them as open.
+# $1 = file listing the store paths of the scanned closure. Needs the .drv
+# files: on a host that only received build outputs nothing is dropped.
+drop_patched() {
+  local line id pkg ver path drv
+  while IFS= read -r line; do
+    IFS=$'\t' read -r _ id pkg ver _ <<<"$line"
+    while IFS= read -r path; do
+      drv=$(nix-store -q --deriver "$path" 2>/dev/null) || continue
+      if [ -f "$drv" ] && grep -qE -- "$id([^0-9]|\$)" "$drv"; then
+        echo "patched in nixpkgs, dropped: $id $pkg $ver" >&2
+        continue 2
+      fi
+    done < <(grep -iF -- "-$pkg-$ver" "$1" || true)
+    printf '%s\n' "$line"
+  done
+}
+
 # scan <target label> <grype args...>
+# With CLOSURE=<file of store paths> set, findings are run through drop_patched.
 scan() {
   local target=$1
   shift
   echo "scanning $target" >&2
   if grype -q -o json "$@" >"$work/grype.json" && findings "$target" <"$work/grype.json" >"$work/found.tsv"; then
-    cat "$work/found.tsv" >>"$current"
+    if [ -n "${CLOSURE:-}" ]; then
+      drop_patched "$CLOSURE" <"$work/found.tsv" >>"$current"
+    else
+      cat "$work/found.tsv" >>"$current"
+    fi
   else
     failed+=("$target")
   fi
@@ -116,8 +141,9 @@ notify() {
 
 scan_host() {
   if [ -n "${VW_SYSTEM:-}" ]; then
-    nix-store -qR "$VW_SYSTEM" | sbom >"$work/system.cdx.json"
-    scan system "sbom:$work/system.cdx.json"
+    nix-store -qR "$VW_SYSTEM" >"$work/closure"
+    sbom <"$work/closure" >"$work/system.cdx.json"
+    CLOSURE=$work/closure scan system "sbom:$work/system.cdx.json"
   fi
 
   local sock img imgs
@@ -162,8 +188,9 @@ scan_flakes() {
       fi
       echo "building $ref#$cfg" >&2
       if top=$(nix_ build --no-link --print-out-paths "$ref#nixosConfigurations.$cfg.config.system.build.toplevel") &&
+        nix-store -qR "$top" >"$work/closure" &&
         (cd "$work" && sbomnix "$top" --cdx "$work/$cfg.cdx.json" --csv "$work/sbom.csv" --spdx "$work/sbom.spdx.json" >&2); then
-        scan "$cfg" "sbom:$work/$cfg.cdx.json"
+        CLOSURE=$work/closure scan "$cfg" "sbom:$work/$cfg.cdx.json"
       else
         failed+=("$ref#$cfg")
       fi
@@ -226,6 +253,15 @@ selftest() {
 EOF
   )
   [ "$out" = $'img\tCVE-1\ta\t1.0\tCritical\t2.0\nimg\tCVE-2\tb\t1.0\tHigh (exploited)\t' ] || { echo "findings: $out" >&2; exit 1; }
+
+  # drop_patched: stub nix-store, the "derivation" names one CVE patch.
+  echo 'patches CVE-2026-7598.patch' >"$work/x.drv"
+  echo /nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-libssh2-1.11.1 >"$work/closure"
+  out=$(
+    nix-store() { echo "$work/x.drv"; }
+    printf 's\t%s\tlibssh2\t1.11.1\tCritical\t\n' CVE-2026-7598 CVE-2026-759 CVE-2026-1 | drop_patched "$work/closure" 2>/dev/null | cut -f2 | paste -sd,
+  )
+  [ "$out" = CVE-2026-759,CVE-2026-1 ] || { echo "drop_patched: $out" >&2; exit 1; }
 
   [ "$(image_name localhost:5000/foo/bar:1.2)" = localhost:5000/foo/bar ] || exit 1
   [ "$(image_name docker.io/library/nginx@sha256:abc)" = docker.io/library/nginx ] || exit 1
