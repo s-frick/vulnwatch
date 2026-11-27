@@ -47,7 +47,11 @@ sbom() {
     [ inputs
       | sub("^/nix/store/[a-z0-9]+-"; "")
       | capture("^(?<name>.+?)-(?<version>[0-9].*)$")?
-      | .version |= sub("-(bin|dev|lib|man|doc|info|out|env|devdoc|debug|static|dist|data|terminfo)$"; "")
+      # Output names end up behind the version (bind-9.20.30-host,
+      # glibc-2.42-103-getent) and would make it compare as older than 9.20.30.
+      # ponytail: drops every trailing all-letter segment, so 1.0-beta reads as
+      # 1.0; 1.0-rc1 is kept. Exact output names need the .drv.
+      | .version |= sub("(-[A-Za-z_]+)+$"; "")
       | .name |= (ascii_downcase | sub("^(python[0-9.]+|perl[0-9.]+|ruby[0-9.]+|lua[0-9.]+)-"; ""))
     ] | unique
     | { bomFormat: "CycloneDX", specVersion: "1.4", version: 1,
@@ -264,9 +268,12 @@ selftest() {
     /nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-openssl-3.6.0-dev \
     /nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-openssl-3.6.0 \
     /nix/store/cccccccccccccccccccccccccccccccc-python3.13-requests-2.32.5 \
-    /nix/store/dddddddddddddddddddddddddddddddd-unit-sshd.service |
+    /nix/store/dddddddddddddddddddddddddddddddd-unit-sshd.service \
+    /nix/store/ffffffffffffffffffffffffffffffff-bind-9.20.30-host \
+    /nix/store/gggggggggggggggggggggggggggggggg-glibc-2.42-103-getent \
+    /nix/store/hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh-foo-1.0-rc1 |
     sbom | jq -c '[.components[] | .name + "@" + .version]')
-  [ "$out" = '["openssl@3.6.0","requests@2.32.5"]' ] || { echo "sbom: $out" >&2; exit 1; }
+  [ "$out" = '["bind@9.20.30","foo@1.0-rc1","glibc@2.42-103","openssl@3.6.0","requests@2.32.5"]' ] || { echo "sbom: $out" >&2; exit 1; }
 
   out=$(VW_SEVERITIES='["Critical"]' VW_IGNORE='["CVE-3"]' findings img <<'EOF'
 {"matches":[
