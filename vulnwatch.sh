@@ -84,6 +84,10 @@ scan() {
 # re-report every finding that is still open.
 image_name() { sed -E 's/@.*$//; s/:[^/:]+$//' <<<"$1"; }
 
+# The URL is a secret: pass it as a curl config file, not as an argument that
+# every local user can read from /proc/<pid>/cmdline.
+urlcfg() { printf 'url = "%s"\n' "$1"; }
+
 notify() {
   local title=$1 body=$2 url
   if [ -z "${VW_NOTIFY_URL_FILE:-}" ]; then
@@ -95,10 +99,10 @@ notify() {
   body=$(head -c 3500 <<<"$body")
   if [ -n "${VW_NOTIFY_JSON_FIELD:-}" ]; then
     jq -n --arg f "$VW_NOTIFY_JSON_FIELD" --arg m "$title"$'\n'"$body" '{($f): $m}' |
-      curl -fsS --max-time 30 -H 'Content-Type: application/json' -d @- "$url" >/dev/null
+      curl -fsS --max-time 30 -H 'Content-Type: application/json' -d @- -K <(urlcfg "$url") >/dev/null
   else
     curl -fsS --max-time 30 -H "Title: $title" -H 'Priority: urgent' -H 'Tags: rotating_light' \
-      --data-binary "$body" "$url" >/dev/null
+      --data-binary "$body" -K <(urlcfg "$url") >/dev/null
   fi
 }
 
@@ -143,6 +147,11 @@ scan_flakes() {
       continue
     fi
     for cfg in $cfgs; do
+      # The name ends up in a file path and in an attribute path.
+      if [[ ! $cfg =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]; then
+        failed+=("$ref: unsupported configuration name")
+        continue
+      fi
       echo "building $ref#$cfg" >&2
       if top=$(nix_ build --no-link --print-out-paths "$ref#nixosConfigurations.$cfg.config.system.build.toplevel") &&
         (cd "$work" && sbomnix "$top" --cdx "$work/$cfg.cdx.json" --csv "$work/sbom.csv" --spdx "$work/sbom.spdx.json" >&2); then

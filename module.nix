@@ -131,7 +131,9 @@ in
         # Root: needs the container sockets. No ProtectHome: rootless podman
         # sockets live in /run/user, which it would hide.
         StateDirectory = "vulnwatch";
+        StateDirectoryMode = "0700";
         CacheDirectory = "vulnwatch";
+        CacheDirectoryMode = "0700";
         Nice = 19;
         IOSchedulingClass = "idle";
         ProtectSystem = "strict";
