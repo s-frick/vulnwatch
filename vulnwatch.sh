@@ -78,7 +78,8 @@ findings() {
 }
 
 # Findings on stdin -> findings whose id is not named in the derivation of the
-# package. nixpkgs names backported fixes after the CVE (CVE-2026-1234.patch)
+# package. nixpkgs names backported fixes after the CVE (CVE-2026-1234.patch,
+# sometimes lower case)
 # and keeps the version, so a version match alone reports them as open.
 # $1 = file listing the store paths of the scanned closure. Needs the .drv
 # files: on a host that only received build outputs nothing is dropped.
@@ -88,7 +89,7 @@ drop_patched() {
     IFS=$'\t' read -r _ id pkg ver _ <<<"$line"
     while IFS= read -r path; do
       drv=$(nix-store -q --deriver "$path" 2>/dev/null) || continue
-      if [ -f "$drv" ] && grep -qE -- "$id([^0-9]|\$)" "$drv"; then
+      if [ -f "$drv" ] && grep -qiE -- "$id([^0-9]|\$)" "$drv"; then
         echo "patched in nixpkgs, dropped: $id $pkg $ver" >&2
         continue 2
       fi
@@ -287,11 +288,11 @@ EOF
   [ "$out" = $'img\tCVE-1\ta\t1.0\tCritical\t2.0\nimg\tCVE-2\tb\t1.0\tHigh (exploited)\t' ] || { echo "findings: $out" >&2; exit 1; }
 
   # drop_patched: stub nix-store, the "derivation" names one CVE patch.
-  echo 'patches CVE-2026-7598.patch' >"$work/x.drv"
+  echo 'patches CVE-2026-7598.patch cve-2026-85091.patch' >"$work/x.drv"
   echo /nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-libssh2-1.11.1 >"$work/closure"
   out=$(
     nix-store() { echo "$work/x.drv"; }
-    printf 's\t%s\tlibssh2\t1.11.1\tCritical\t\n' CVE-2026-7598 CVE-2026-759 CVE-2026-1 | drop_patched "$work/closure" 2>/dev/null | cut -f2 | paste -sd,
+    printf 's\t%s\tlibssh2\t1.11.1\tCritical\t\n' CVE-2026-7598 CVE-2026-85091 CVE-2026-759 CVE-2026-1 | drop_patched "$work/closure" 2>/dev/null | cut -f2 | paste -sd,
   )
   [ "$out" = CVE-2026-759,CVE-2026-1 ] || { echo "drop_patched: $out" >&2; exit 1; }
 
